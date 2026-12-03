@@ -76,15 +76,17 @@ rpm -q qt5ct qt6ct qtengine
 dnf5 -y config-manager setopt terra.enabled=1
 # Cached metalinks can disagree with repomd.xml while Terra is publishing.
 # Refresh and retry metadata only; never silently skip this required repository.
-for attempt in 1 2 3; do
+terra_retry_delays=(15 30 45 60 60 90)
+terra_max_attempts=$(( ${#terra_retry_delays[@]} + 1 ))
+for (( attempt = 1; attempt <= terra_max_attempts; attempt++ )); do
   if dnf5 --refresh --repo=terra --setopt=terra.skip_if_unavailable=false makecache; then
     break
   fi
-  if (( attempt == 3 )); then
-    echo "Terra metadata is still unavailable after 3 attempts." >&2
+  if (( attempt == terra_max_attempts )); then
+    echo "Terra metadata is still unavailable after ${terra_max_attempts} attempts." >&2
     exit 1
   fi
-  sleep 10
+  sleep "${terra_retry_delays[attempt - 1]}"
 done
 dnf5 -y --setopt=terra.skip_if_unavailable=false install noctalia cliphist cursor
 dnf5 -y config-manager setopt terra.enabled=0
