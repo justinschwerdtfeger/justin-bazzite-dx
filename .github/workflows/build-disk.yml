@@ -26,7 +26,8 @@ env:
   IMAGE_NAME: ${{ github.event.repository.name }}
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
   DEFAULT_TAG: "latest"
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder:latest"
+  # Use Fedora-based image-builder-cli (RPM 6) rather than CentOS-based bootc-image-builder (RPM 4.19).
+  BIB_IMAGE: "ghcr.io/osbuild/image-builder-cli:latest"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -81,33 +82,53 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # The builder action pulls images with rootful Podman.
+          # image-builder reads the pulled container from rootful Podman storage.
           printf '%s' "$REGISTRY_PASSWORD" | sudo podman login \
             --username "$REGISTRY_USER" --password-stdin ghcr.io
 
       - name: Build disk images
-        id: build
-        uses: osbuild/bootc-image-builder-action@028e4d28330efe546229eb9cb52aee78174d2347 # main
-        with:
-          builder-image: ${{ env.BIB_IMAGE }}
-          config-file: ${{ matrix.disk-type == 'anaconda-iso' && format('./disk_config/iso-{0}.toml', matrix.desktop) || './disk_config/disk.toml' }}
-          image: ${{ env.IMAGE_SOURCE }}
-          chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
-          rootfs: btrfs
-          types: ${{ matrix.disk-type }}
-          # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
-          additional-args: ${{ matrix.disk-type == 'anaconda-iso' && '--use-librepo=True --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/ --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/' || '--use-librepo=True' }}
+        env:
+          DISK_TYPE: ${{ matrix.disk-type }}
+          CONFIG_FILE: ${{ matrix.disk-type == 'anaconda-iso' && format('disk_config/iso-{0}.toml', matrix.desktop) || 'disk_config/disk.toml' }}
+        run: |
+          sudo podman pull "$IMAGE_SOURCE"
+          mkdir -p ./output
+          config_path=$(realpath -e "$CONFIG_FILE")
+          ib_args=(
+            build "$DISK_TYPE"
+            --bootc-ref "$IMAGE_SOURCE"
+            --bootc-default-fs btrfs
+            --blueprint /config.toml
+            --output-dir /output
+          )
+          if [[ "$DISK_TYPE" == anaconda-iso ]]; then
+            # Work around image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+            ib_args+=(
+              --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
+              --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
+            )
+          fi
+          sudo podman run \
+            --rm --privileged --pull=newer \
+            --security-opt label=type:unconfined_t \
+            --volume /var/lib/containers/storage:/var/lib/containers/storage \
+            --volume "$PWD/output:/output" \
+            --volume "$config_path:/config.toml:ro" \
+            "$BIB_IMAGE" "${ib_args[@]}"
+          sudo chown -R "$USER_UID:$USER_GID" ./output
 
       - name: Verify and save artifact checksum
         env:
-          ARTIFACT_PATH: ${{ steps.build.outputs[format('{0}-output-path', matrix.disk-type)] }}
-          ARTIFACT_SHA256: ${{ steps.build.outputs[format('{0}-output-checksum', matrix.disk-type)] }}
+          DISK_TYPE: ${{ matrix.disk-type }}
         run: |
-          test -s "$ARTIFACT_PATH"
-          [[ "$ARTIFACT_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
-          cd "$(dirname "$ARTIFACT_PATH")"
-          artifact=$(basename "$ARTIFACT_PATH")
-          printf '%s  %s\n' "$ARTIFACT_SHA256" "$artifact" > "$artifact-CHECKSUM"
+          ext=$([[ "$DISK_TYPE" == anaconda-iso ]] && echo iso || echo qcow2)
+          mapfile -t artifacts < <(find ./output -type f -name "*.$ext")
+          (( ${#artifacts[@]} == 1 )) || { echo "Expected 1 *.$ext artifact, found ${#artifacts[@]}" >&2; exit 1; }
+          artifact_path="${artifacts[0]}"
+          test -s "$artifact_path"
+          cd "$(dirname "$artifact_path")"
+          artifact=$(basename "$artifact_path")
+          sha256sum "$artifact" > "$artifact-CHECKSUM"
           sha256sum --check "$artifact-CHECKSUM"
           printf '%s\n' "$IMAGE_SOURCE" > source-image.txt
 
@@ -116,7 +137,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.IMAGE_NAME }}-${{ env.DEFAULT_TAG }}-amd64-${{ matrix.disk-type }}
-          path: ${{ steps.build.outputs.output-directory }}
+          path: ./output
           if-no-files-found: error
           retention-days: 0
           compression-level: 0

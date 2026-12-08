@@ -2,7 +2,7 @@
 export desktop := env("DESKTOP", "gnome")
 export image_name := env("IMAGE_NAME", "justin-bazzite-dx-" + desktop)
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder:latest")
+export bib_image := env("BIB_IMAGE", "ghcr.io/osbuild/image-builder-cli:latest")
 
 alias build-vm := build-qcow2
 alias rebuild-vm := rebuild-qcow2
@@ -115,13 +115,16 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
     mkdir -p "$BUILDTMP/output"
     config_path=$(realpath -e "$config")
 
-    bib_args=(
-        --type "$type" --config /config.toml --output /output --use-librepo --rootfs=btrfs
-        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
+    ib_args=(
+        build "$type"
+        --bootc-ref "${target_image}:${tag}"
+        --bootc-default-fs btrfs
+        --blueprint /config.toml
+        --output-dir /output
     )
     if [[ "$type" == anaconda-iso ]]; then
-        # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
-        bib_args+=(
+        # Work around image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+        ib_args+=(
             --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
             --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
         )
@@ -133,8 +136,7 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
         -v "$config_path:/config.toml:ro" \
         -v "$BUILDTMP/output:/output" \
         -v /var/lib/containers/storage:/var/lib/containers/storage \
-        "$bib_image" build "${target_image}:${tag}" \
-        "${bib_args[@]}"
+        "$bib_image" "${ib_args[@]}"
 
     output_dir="output/$variant/${target_image//\//_}/$tag"
     mkdir -p "$output_dir"
@@ -164,14 +166,12 @@ _run-vm $target_image $tag $type $config $variant=desktop:
 
     # Determine the image file based on the type
     output_dir="output/$variant/${target_image//\//_}/$tag"
-    image_file="$output_dir/${type}/disk.${type}"
-    if [[ $type == iso ]]; then
-        image_file="$output_dir/bootiso/install.iso"
-    fi
+    image_file=$(find "$output_dir" -type f -name "*.${type}" 2>/dev/null | head -n 1 || true)
 
     # Build the image if it does not exist
-    if [[ ! -f "${image_file}" ]]; then
+    if [[ -z "${image_file}" || ! -f "${image_file}" ]]; then
         just "build-${type}" "$target_image" "$tag" "$variant"
+        image_file=$(find "$output_dir" -type f -name "*.${type}" | head -n 1)
     fi
 
     # Determine an available port to use
