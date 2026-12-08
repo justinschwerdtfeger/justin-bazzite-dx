@@ -2,7 +2,7 @@
 export desktop := env("DESKTOP", "gnome")
 export image_name := env("IMAGE_NAME", "justin-bazzite-dx-" + desktop)
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder:latest")
+export bib_image := env("BIB_IMAGE", "ghcr.io/osbuild/bootc-image-builder:latest")
 
 alias build-vm := build-qcow2
 alias rebuild-vm := rebuild-qcow2
@@ -19,7 +19,7 @@ check:
     set -euo pipefail
     find . -type f -name "*.just" | while read -r file; do
     	echo "Checking syntax: $file"
-    	just --unstable --fmt --check -f $file
+    	just --unstable --fmt --check -f "$file"
     done
     echo "Checking syntax: Justfile"
     just --unstable --fmt --check -f Justfile
@@ -30,23 +30,18 @@ fix:
     #!/usr/bin/bash
     set -euo pipefail
     find . -type f -name "*.just" | while read -r file; do
-    	echo "Checking syntax: $file"
-    	just --unstable --fmt -f $file
+    	echo "Formatting: $file"
+    	just --unstable --fmt -f "$file"
     done
-    echo "Checking syntax: Justfile"
-    just --unstable --fmt -f Justfile || { exit 1; }
+    echo "Formatting: Justfile"
+    just --unstable --fmt -f Justfile
 
 # Clean Repo
 [group('Utility')]
 clean:
     #!/usr/bin/bash
     set -eoux pipefail
-    touch _build
-    find *_build* -exec rm -rf {} \;
-    rm -f previous.manifest.json
-    rm -f changelog.md
-    rm -f output.env
-    rm -rf output/
+    rm -rf _build_* _build-* output/
 
 # Sudo Clean Repo
 [group('Utility')]
@@ -83,23 +78,12 @@ build $target_image=image_name $tag=default_tag $variant=desktop:
     esac
     [[ $(uname -m) == x86_64 ]] || { echo "Dux Shell requires x86_64." >&2; exit 1; }
 
-    BUILD_ARGS=()
-    if [[ -z "$(git status -s)" ]]; then
-        BUILD_ARGS+=("--build-arg" "SHA_HEAD_SHORT=$(git rev-parse --short HEAD)")
-    fi
-    # Buildah/Podman bind contexts need an explicit content hash in the cache key.
-    PACKAGE_SCRIPT_SHA=$(sha256sum build_files/build.sh build_files/packages/*.sh build_files/qtengine/* | sha256sum | cut -d ' ' -f 1)
-    INITRAMFS_SCRIPT_SHA=$(sha256sum build_files/build-initramfs.sh | cut -d ' ' -f 1)
-
     podman build \
-        "${BUILD_ARGS[@]}" \
         --platform linux/amd64 \
         --pull=newer \
         --build-arg "DESKTOP=$variant" \
         --build-arg "PACKAGE_REFRESH=$(date -u +%Y%m%d)" \
         --build-arg "DUX_SHELL_REFRESH=$(date -u +%s%N)" \
-        --build-arg "PACKAGE_SCRIPT_SHA=$PACKAGE_SCRIPT_SHA" \
-        --build-arg "INITRAMFS_SCRIPT_SHA=$INITRAMFS_SCRIPT_SHA" \
         --tag "${target_image}:${tag}" \
         .
 
@@ -131,15 +115,30 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
     mkdir -p "$BUILDTMP/output"
     config_path=$(realpath -e "$config")
 
+    bib_args=(
+        build "${target_image}:${tag}"
+        --type "$type"
+        --config /config.toml
+        --output /output
+        --use-librepo
+        --rootfs=btrfs
+        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
+    )
+    if [[ "$type" == anaconda-iso ]]; then
+        # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+        bib_args+=(
+            --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
+            --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
+        )
+    fi
+
     just sudoif podman run \
         --rm --privileged --pull=newer --net=host \
         --security-opt label=type:unconfined_t \
         -v "$config_path:/config.toml:ro" \
         -v "$BUILDTMP/output:/output" \
         -v /var/lib/containers/storage:/var/lib/containers/storage \
-        "$bib_image" build "${target_image}:${tag}" \
-        --type "$type" --config /config.toml --output /output --use-librepo --rootfs=btrfs \
-        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
+        "$bib_image" "${bib_args[@]}"
 
     output_dir="output/$variant/${target_image//\//_}/$tag"
     mkdir -p "$output_dir"
@@ -154,16 +153,10 @@ _rebuild-bib $target_image $tag $type $config $variant=desktop: (build target_im
 build-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_build-bib target_image tag "qcow2" "disk_config/disk.toml" variant)
 
 [group('Build Virtual Machine Image')]
-build-raw $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_build-bib target_image tag "raw" "disk_config/disk.toml" variant)
-
-[group('Build Virtual Machine Image')]
 build-iso $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_build-bib target_image tag "anaconda-iso" ("disk_config/iso-" + variant + ".toml") variant)
 
 [group('Build Virtual Machine Image')]
 rebuild-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_rebuild-bib target_image tag "qcow2" "disk_config/disk.toml" variant)
-
-[group('Build Virtual Machine Image')]
-rebuild-raw $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_rebuild-bib target_image tag "raw" "disk_config/disk.toml" variant)
 
 [group('Build Virtual Machine Image')]
 rebuild-iso $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_rebuild-bib target_image tag "anaconda-iso" ("disk_config/iso-" + variant + ".toml") variant)
@@ -175,19 +168,17 @@ _run-vm $target_image $tag $type $config $variant=desktop:
 
     # Determine the image file based on the type
     output_dir="output/$variant/${target_image//\//_}/$tag"
-    image_file="$output_dir/${type}/disk.${type}"
-    if [[ $type == iso ]]; then
-        image_file="$output_dir/bootiso/install.iso"
-    fi
+    image_file=$(find "$output_dir" -type f -name "*.${type}" 2>/dev/null | head -n 1 || true)
 
     # Build the image if it does not exist
-    if [[ ! -f "${image_file}" ]]; then
+    if [[ -z "${image_file}" || ! -f "${image_file}" ]]; then
         just "build-${type}" "$target_image" "$tag" "$variant"
+        image_file=$(find "$output_dir" -type f -name "*.${type}" | head -n 1)
     fi
 
     # Determine an available port to use
     port=8006
-    while grep -q :${port} <<< $(ss -tunalp); do
+    while grep -q :${port} <<< "$(ss -tunalp)"; do
         port=$(( port + 1 ))
     done
     echo "Using Port: ${port}"
@@ -212,58 +203,29 @@ _run-vm $target_image $tag $type $config $variant=desktop:
     podman run "${run_args[@]}"
 
 # Run a virtual machine from a QCOW2 image
-[group('Run Virtal Machine')]
+[group('Run Virtual Machine')]
 run-vm-qcow2 $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_run-vm target_image tag "qcow2" "disk_config/disk.toml" variant)
 
-# Run a virtual machine from a RAW image
-[group('Run Virtal Machine')]
-run-vm-raw $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_run-vm target_image tag "raw" "disk_config/disk.toml" variant)
-
 # Run a virtual machine from an ISO
-[group('Run Virtal Machine')]
+[group('Run Virtual Machine')]
 run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop: && (_run-vm target_image tag "iso" ("disk_config/iso-" + variant + ".toml") variant)
 
-# Run a virtual machine using systemd-vmspawn
-[group('Run Virtal Machine')]
-spawn-vm rebuild="0" type="qcow2" ram="6G" $target_image=("localhost/" + image_name) $tag=default_tag $variant=desktop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ type }}" in
-        qcow2|raw) ;;
-        *) echo "spawn-vm supports qcow2 or raw." >&2; exit 1 ;;
-    esac
-    if [[ "{{ rebuild }}" == 1 ]]; then
-        just "rebuild-{{ type }}" "$target_image" "$tag" "$variant"
-    fi
-    image_file="output/$variant/${target_image//\//_}/$tag/{{ type }}/disk.{{ type }}"
-    [[ -f "$image_file" ]] || just "build-{{ type }}" "$target_image" "$tag" "$variant"
-    systemd-vmspawn \
-        -M "bootc-image-$variant" \
-        --console=gui --cpus=2 \
-        --ram="$(numfmt --from=iec '{{ ram }}')" \
-        --network-user-mode --vsock=false --pass-ssh-key=false \
-        -i "$image_file"
-
-# Runs shell check on all Bash scripts
+# Runs shellcheck on all Bash scripts
 lint:
     #!/usr/bin/env bash
     set -eoux pipefail
-    # Check if shellcheck is installed
     if ! command -v shellcheck &> /dev/null; then
         echo "shellcheck could not be found. Please install it."
         exit 1
     fi
-    # Run shellcheck on all Bash scripts
     /usr/bin/find . \( -iname "*.sh" -o -path "./system_files/usr/libexec/*" \) -type f -exec shellcheck "{}" +
 
 # Runs shfmt on all Bash scripts
 format:
     #!/usr/bin/env bash
     set -eoux pipefail
-    # Check if shfmt is installed
     if ! command -v shfmt &> /dev/null; then
-        echo "shellcheck could not be found. Please install it."
+        echo "shfmt could not be found. Please install it."
         exit 1
     fi
-    # Run shfmt on all Bash scripts
-    /usr/bin/find . -iname "*.sh" -type f -exec shfmt --write "{}" ';'
+    /usr/bin/find . \( -iname "*.sh" -o -path "./system_files/usr/libexec/*" \) -type f -exec shfmt --write "{}" ';'
