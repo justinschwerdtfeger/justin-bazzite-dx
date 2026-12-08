@@ -95,7 +95,8 @@ jobs:
           chown: ${{ env.USER_UID }}:${{ env.USER_GID }}
           rootfs: btrfs
           types: ${{ matrix.disk-type }}
-          additional-args: --use-librepo=True
+          # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+          additional-args: ${{ matrix.disk-type == 'anaconda-iso' && '--use-librepo=True --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/ --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/' || '--use-librepo=True' }}
 
       - name: Verify and save artifact checksum
         env:

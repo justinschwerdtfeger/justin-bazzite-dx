@@ -115,6 +115,18 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
     mkdir -p "$BUILDTMP/output"
     config_path=$(realpath -e "$config")
 
+    bib_args=(
+        --type "$type" --config /config.toml --output /output --use-librepo --rootfs=btrfs
+        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
+    )
+    if [[ "$type" == anaconda-iso ]]; then
+        # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+        bib_args+=(
+            --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
+            --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
+        )
+    fi
+
     just sudoif podman run \
         --rm --privileged --pull=newer --net=host \
         --security-opt label=type:unconfined_t \
@@ -122,8 +134,7 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
         -v "$BUILDTMP/output:/output" \
         -v /var/lib/containers/storage:/var/lib/containers/storage \
         "$bib_image" build "${target_image}:${tag}" \
-        --type "$type" --config /config.toml --output /output --use-librepo --rootfs=btrfs \
-        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
+        "${bib_args[@]}"
 
     output_dir="output/$variant/${target_image//\//_}/$tag"
     mkdir -p "$output_dir"
