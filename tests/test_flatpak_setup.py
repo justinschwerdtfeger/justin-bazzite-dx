@@ -7,17 +7,20 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 
 
 REPO = Path(__file__).resolve().parents[1]
 PENDING = "/etc/justin-flatpak-setup-pending"
 IMAGE_INFO = "/usr/share/ublue-os/image-info.json"
 UNITS = REPO / "system_files/usr/lib/systemd/system"
+POLKIT_POLICY = REPO / "system_files/usr/share/polkit-1/actions/com.bitwarden.Bitwarden.policy"
 LISTS = {
     "gnome": ["app/org.gnome.Calculator/x86_64/stable"],
     "kde": ["app/org.kde.kcalc/x86_64/stable"],
 }
 RUNTIME = "runtime/org.freedesktop.Platform.VulkanLayer.MangoHud/x86_64/25.08"
+EXTRA_REFS = ["app/com.bitwarden.desktop/x86_64/stable"]
 
 MOCK = r'''#!/usr/bin/python3
 import json, os, pathlib, sys
@@ -106,17 +109,24 @@ class FlatpakSetupTests(unittest.TestCase):
                 self.set_base(base)
                 before = len(self.calls())
                 self.run_setup()
+                expected = self.config[desktop] + EXTRA_REFS
                 installed = json.loads((self.root / "installed.json").read_text())
-                self.assertEqual(set(installed), set(self.config[desktop]))
+                self.assertEqual(set(installed), set(expected))
                 calls = self.calls()
                 download, install = calls[before:]
                 self.assertEqual(download[0], "curl")
                 self.assertTrue(download[-1].endswith(f"/{desktop}_flatpaks/flatpaks"))
-                self.assertEqual(install[7:], self.config[desktop])
+                self.assertEqual(install[7:], expected)
                 # Simulate uninstalling defaults and rebooting/updating the OS.
                 (self.root / "installed.json").write_text("[]")
                 self.run_setup()
                 self.assertEqual(self.calls(), calls)
+
+    def test_duplicate_extra_ref_in_upstream_manifest_is_not_repeated(self):
+        self.config["gnome"] = self.config["gnome"] + EXTRA_REFS
+        self.run_setup()
+        _, install = self.calls()
+        self.assertEqual(install[7:], self.config["gnome"])
 
     def test_download_failures_remain_retryable(self):
         for mode in ("offline", "http-error", "empty", "invalid", "partial-transfer"):
@@ -136,7 +146,8 @@ class FlatpakSetupTests(unittest.TestCase):
         self.assertEqual(json.loads(installed.read_text()), self.config["gnome"][:1])
         self.config["install_fail"] = False
         self.run_setup()
-        self.assertEqual(set(json.loads(installed.read_text())), set(self.config["gnome"]))
+        self.assertEqual(set(json.loads(installed.read_text())),
+                         set(self.config["gnome"] + EXTRA_REFS))
 
     def test_bad_image_metadata_cannot_select_the_other_desktop(self):
         for base in (None, "unknown"):
@@ -187,6 +198,17 @@ class FlatpakSetupTests(unittest.TestCase):
                                  "justin-flatpak-setup.service", "justin-flatpak-setup.timer"],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_bitwarden_polkit_policy(self):
+        root = ET.fromstring(POLKIT_POLICY.read_text())
+        self.assertEqual(root.tag, "policyconfig")
+        action = root.find("action[@id='com.bitwarden.Bitwarden.unlock']")
+        self.assertIsNotNone(action)
+        defaults = action.find("defaults")
+        self.assertIsNotNone(defaults)
+        self.assertEqual(defaults.findtext("allow_any"), "no")
+        self.assertEqual(defaults.findtext("allow_inactive"), "no")
+        self.assertEqual(defaults.findtext("allow_active"), "auth_self")
 
 
 if __name__ == "__main__":
