@@ -2,7 +2,7 @@
 export desktop := env("DESKTOP", "gnome")
 export image_name := env("IMAGE_NAME", "justin-bazzite-dx-" + desktop)
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "ghcr.io/osbuild/image-builder-cli:latest")
+export bib_image := env("BIB_IMAGE", "ghcr.io/osbuild/bootc-image-builder:latest")
 
 alias build-vm := build-qcow2
 alias rebuild-vm := rebuild-qcow2
@@ -115,16 +115,18 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
     mkdir -p "$BUILDTMP/output"
     config_path=$(realpath -e "$config")
 
-    ib_args=(
-        build "$type"
-        --bootc-ref "${target_image}:${tag}"
-        --bootc-default-fs btrfs
-        --blueprint /config.toml
-        --output-dir /output
+    bib_args=(
+        build "${target_image}:${tag}"
+        --type "$type"
+        --config /config.toml
+        --output /output
+        --use-librepo
+        --rootfs=btrfs
+        --chown "${SUDO_UID:-$(id -u)}:${SUDO_GID:-$(id -g)}"
     )
     if [[ "$type" == anaconda-iso ]]; then
-        # Work around image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
-        ib_args+=(
+        # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+        bib_args+=(
             --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
             --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
         )
@@ -136,7 +138,7 @@ _build-bib $target_image $tag $type $config $variant=desktop: (_rootful_load_ima
         -v "$config_path:/config.toml:ro" \
         -v "$BUILDTMP/output:/output" \
         -v /var/lib/containers/storage:/var/lib/containers/storage \
-        "$bib_image" "${ib_args[@]}"
+        "$bib_image" "${bib_args[@]}"
 
     output_dir="output/$variant/${target_image//\//_}/$tag"
     mkdir -p "$output_dir"

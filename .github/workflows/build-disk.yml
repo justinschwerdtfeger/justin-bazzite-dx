@@ -26,8 +26,8 @@ env:
   IMAGE_NAME: ${{ github.event.repository.name }}
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
   DEFAULT_TAG: "latest"
-  # Use Fedora-based image-builder-cli (RPM 6) rather than CentOS-based bootc-image-builder (RPM 4.19).
-  BIB_IMAGE: "ghcr.io/osbuild/image-builder-cli:latest"
+  # Use Fedora-based bootc-image-builder (RPM 6) rather than Quay's CentOS Stream 10 image (RPM 4.19).
+  BIB_IMAGE: "ghcr.io/osbuild/bootc-image-builder:latest"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
@@ -94,16 +94,18 @@ jobs:
           sudo podman pull "$IMAGE_SOURCE"
           mkdir -p ./output
           config_path=$(realpath -e "$CONFIG_FILE")
-          ib_args=(
-            build "$DISK_TYPE"
-            --bootc-ref "$IMAGE_SOURCE"
-            --bootc-default-fs btrfs
-            --blueprint /config.toml
-            --output-dir /output
+          bib_args=(
+            build "$IMAGE_SOURCE"
+            --type "$DISK_TYPE"
+            --config /config.toml
+            --output /output
+            --use-librepo
+            --rootfs=btrfs
+            --chown "$USER_UID:$USER_GID"
           )
           if [[ "$DISK_TYPE" == anaconda-iso ]]; then
-            # Work around image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
-            ib_args+=(
+            # Work around bootc-image-builder looking up "bazzite-45" instead of falling back to ID_LIKE=fedora.
+            bib_args+=(
               --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/x86_64/os/
               --force-repo=https://dl.fedoraproject.org/pub/fedora/linux/updates/45/Everything/x86_64/
             )
@@ -114,8 +116,7 @@ jobs:
             --volume /var/lib/containers/storage:/var/lib/containers/storage \
             --volume "$PWD/output:/output" \
             --volume "$config_path:/config.toml:ro" \
-            "$BIB_IMAGE" "${ib_args[@]}"
-          sudo chown -R "$USER_UID:$USER_GID" ./output
+            "$BIB_IMAGE" "${bib_args[@]}"
 
       - name: Verify and save artifact checksum
         env:
