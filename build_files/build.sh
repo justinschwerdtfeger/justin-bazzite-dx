@@ -140,6 +140,9 @@ dnf5 -y copr disable dejan/lazygit
 
 systemctl enable podman.socket
 
+# Do not autostart Steam on login.
+rm -f /etc/xdg/autostart/steam.desktop
+
 if (( ${#DESKTOP_REMOVE_PACKAGES[@]} )); then
   dnf5 -y remove "${DESKTOP_REMOVE_PACKAGES[@]}"
 fi
