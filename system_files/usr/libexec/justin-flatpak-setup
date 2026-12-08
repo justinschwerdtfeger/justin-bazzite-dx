@@ -19,6 +19,24 @@ manifest=$(curl --fail --location --silent --show-error \
   "https://raw.githubusercontent.com/ublue-os/bazzite/main/installer/${desktop}_flatpaks/flatpaks")
 [[ -n "$manifest" ]] || { echo "Empty Flatpak manifest." >&2; exit 1; }
 mapfile -t refs <<< "$manifest"
+
+# Append image-specific Flatpaks that are not part of Bazzite's upstream defaults.
+extra_refs=(
+  "app/com.bitwarden.desktop/x86_64/stable"
+)
+for extra in "${extra_refs[@]}"; do
+  present=0
+  for ref in "${refs[@]}"; do
+    if [[ "$ref" == "$extra" ]]; then
+      present=1
+      break
+    fi
+  done
+  if (( ! present )); then
+    refs+=("$extra")
+  fi
+done
+
 for ref in "${refs[@]}"; do
   if [[ ! "$ref" =~ ^(app|runtime)/[A-Za-z0-9_.-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$ ]]; then
     echo "Invalid Flatpak manifest ref: $ref" >&2
@@ -26,7 +44,7 @@ for ref in "${refs[@]}"; do
   fi
 done
 
-echo "Installing Bazzite's $desktop Flatpak defaults."
+echo "Installing Bazzite's $desktop Flatpak defaults and image extras."
 flatpak --system --noninteractive -y install --or-update flathub "${refs[@]}"
 
 # Keep failures retryable; success stays done even if users later remove defaults.

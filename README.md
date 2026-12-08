@@ -169,11 +169,18 @@ when publishing a fork or using a different update channel; changing `IMAGE_NAME
 or `DEFAULT_TAG` alone does not change the installer target.
 
 New ISO, QCOW2, and raw deployments install Bazzite's matching GNOME or KDE Flatpak
-defaults in the background, starting about two minutes after boot. Setup needs
-GitHub and Flathub access; offline boots still reach the desktop. Failed or
-interrupted setup retries about every five minutes and after reboot. Downloads may
-continue after login. The defaults include Flatpak Firefox alongside this image's
-native Firefox package.
+defaults plus the verified Bitwarden Flatpak (`com.bitwarden.desktop`) in the
+background, starting about two minutes after boot. Setup needs GitHub and Flathub
+access; offline boots still reach the desktop. Failed or interrupted setup retries
+about every five minutes and after reboot. Downloads may continue after login. The
+defaults include Flatpak Firefox alongside this image's native Firefox package.
+
+Both desktop images also ship
+`/usr/share/polkit-1/actions/com.bitwarden.Bitwarden.policy` so Bitwarden's
+**Unlock with system authentication** (biometrics/Polkit) works on immutable
+deployments without baking the Bitwarden RPM into the base image. Existing
+installations and rebases receive the Polkit policy on OS update and can install
+Bitwarden with `flatpak install --system flathub com.bitwarden.desktop`.
 
 Check progress with `journalctl -u justin-flatpak-setup.service` and retry now with
 `sudo systemctl start justin-flatpak-setup.service`. Only new deployments get
