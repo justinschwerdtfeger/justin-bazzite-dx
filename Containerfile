@@ -4,8 +4,9 @@ ARG DESKTOP=gnome
 FROM ghcr.io/ublue-os/bazzite-dx-gnome:stable-45 AS base-gnome
 FROM ghcr.io/ublue-os/bazzite-dx:stable-45 AS base-kde
 
-# The QtEngine Copr only publishes Fedora 44 binaries. Build the same release
-# against Fedora 45's Qt libraries, keeping compilers and headers out of the OS.
+# No official Fedora 45 or Dux Copr RPM for qtengine exists yet. Build the
+# pinned release against Fedora 45's Qt libraries to keep compilers/headers out
+# of the final image; drop this stage once an official F45 RPM is published.
 FROM registry.fedoraproject.org/fedora:45 AS qtengine_builder
 COPY build_files/qtengine/ /tmp/qtengine/
 ARG PACKAGE_REFRESH=local
@@ -19,66 +20,39 @@ RUN test -n "$PACKAGE_REFRESH" && \
     rpmbuild -bb --define '_topdir /tmp/qtengine/rpmbuild' /tmp/qtengine/qtengine.spec && \
     mkdir /rpms && cp /tmp/qtengine/rpmbuild/RPMS/*/qtengine-0.2.2-*.rpm /rpms/
 
-# Keep script contexts separate so shell/initramfs edits don't invalidate packages.
-# Bind mounts keep the scripts out of the final image.
-FROM scratch AS packages_ctx
-COPY build_files/build.sh /
-COPY build_files/packages /packages
-
-FROM scratch AS initramfs_ctx
-COPY build_files/build-initramfs.sh /
-
-FROM scratch AS shell_ctx
-COPY build_files/install-dux-shell.sh /
-
 # Select the desktop base; every customization below is shared.
 FROM base-${DESKTOP} AS final
 ARG DESKTOP
 LABEL io.github.justinschwerdtfeger.desktop="${DESKTOP}"
 
-### [IM]MUTABLE /opt
-## Some bootable images, like Fedora, have /opt symlinked to /var/opt, in order to
-## make it mutable/writable for users. However, some packages write files to this directory,
-## thus its contents might be wiped out when bootc deploys an image, making it troublesome for
-## some packages. Eg, google-chrome, docker-desktop.
-##
-## Uncomment the following line if one desires to make /opt immutable and be able to be used
-## by the package manager.
-
+# Make /opt immutable so RPMs installing there (Google Chrome, Helium) persist across updates.
 RUN rm /opt && mkdir /opt
 
-### MODIFICATIONS
-## make modifications desired in your image and install packages by modifying the build.sh script
-## the following RUN directive does all the things required to run "build.sh" as recommended.
-
-# CI changes this daily so cached package installs still receive repository updates.
+# Copy package scripts and rebuilt QtEngine RPMs so Buildah tracks changes natively.
+# CI changes PACKAGE_REFRESH daily so cached installs still pick up repository updates.
 ARG PACKAGE_REFRESH=local
-ARG PACKAGE_SCRIPT_SHA=local
-# DNF deletes cached RPMs after installing them; concurrent builds must wait.
-RUN --mount=type=bind,from=packages_ctx,source=/,target=/ctx \
-    --mount=type=bind,from=qtengine_builder,source=/rpms,target=/qtengine-rpms \
-    --mount=type=cache,dst=/var/cache,sharing=locked \
+COPY build_files/build.sh /ctx/build.sh
+COPY build_files/packages /ctx/packages
+COPY --from=qtengine_builder /rpms /ctx/qtengine-rpms
+RUN --mount=type=cache,dst=/var/cache,sharing=locked \
     --mount=type=cache,dst=/var/log,sharing=locked \
     --mount=type=tmpfs,dst=/tmp \
-    test -n "$PACKAGE_REFRESH" && test -n "$PACKAGE_SCRIPT_SHA" && \
-    /ctx/build.sh
+    test -n "$PACKAGE_REFRESH" && bash /ctx/build.sh && rm -rf /ctx
 
-# Artwork changes can reuse package installation. Copy before dracut so the
-# custom Plymouth artwork is included in the generated initramfs.
+# Copy custom system files before dracut so Plymouth artwork lands in the initramfs.
 COPY system_files /
 
-ARG INITRAMFS_SCRIPT_SHA=local
-RUN --mount=type=bind,from=initramfs_ctx,source=/,target=/ctx \
-    --mount=type=cache,dst=/var/cache,sharing=locked \
+COPY build_files/build-initramfs.sh /ctx/build-initramfs.sh
+RUN --mount=type=cache,dst=/var/cache,sharing=locked \
     --mount=type=cache,dst=/var/log,sharing=locked \
     --mount=type=tmpfs,dst=/tmp \
-    test -n "$INITRAMFS_SCRIPT_SHA" && /ctx/build-initramfs.sh
+    bash /ctx/build-initramfs.sh && rm -rf /ctx
 
-# Refresh the prebuilt shell after dracut so it doesn't invalidate the initramfs.
-# CI and `just build` supply a fresh value for this layer's cache key.
+# Refresh the prebuilt Dux Shell after dracut so it doesn't invalidate the initramfs.
 # Lint in the same RUN to avoid another filesystem scan/commit of the OS image.
 ARG DUX_SHELL_REFRESH=local
-RUN --mount=type=bind,from=shell_ctx,source=/,target=/ctx \
-    --mount=type=tmpfs,dst=/tmp \
+COPY build_files/install-dux-shell.sh /ctx/install-dux-shell.sh
+RUN --mount=type=tmpfs,dst=/tmp \
     test -n "$DUX_SHELL_REFRESH" && bash /ctx/install-dux-shell.sh && \
+    rm -rf /ctx && \
     bootc container lint
