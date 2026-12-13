@@ -1,3 +1,11 @@
 docker:
-  ghcr.io/justinschwerdtfeger:
+  ghcr.io/justinschwerdtfeger/justin-bazzite-dx:
+    use-sigstore-attachments: true
+  ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:
+    use-sigstore-attachments: true
+  ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome-nvidia:
+    use-sigstore-attachments: true
+  ghcr.io/justinschwerdtfeger/justin-bazzite-dx-kde:
+    use-sigstore-attachments: true
+  ghcr.io/justinschwerdtfeger/justin-bazzite-dx-kde-nvidia:
     use-sigstore-attachments: true

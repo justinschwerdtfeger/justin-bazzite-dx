@@ -1,65 +1,58 @@
-# Justin's Bazzite DX + Niri
+# justin-bazzite-dx
 
-Two `x86_64` desktop variants sharing the same packages, artwork, Niri setup, and prebuilt Dux Shell:
+My personal x86_64 layer on top of [bazzite-dx-niri](https://github.com/justinschwerdtfeger/bazzite-dx-niri).
 
-- **GNOME + Niri** (default): `ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:latest` (also published under compatibility alias `justin-bazzite-dx:latest`), based on `ghcr.io/ublue-os/bazzite-dx-gnome:stable-45`.
-- **KDE Plasma + Niri**: `ghcr.io/justinschwerdtfeger/justin-bazzite-dx-kde:latest`, based on `ghcr.io/ublue-os/bazzite-dx:stable-45`.
+Everything shared (Niri, upstream Dux Shell, portals, dev tools, `c-development`, first-boot Flatpaks, `ujust` helpers, and ISOs) lives upstream in `bazzite-dx-niri`. This repo stays thin and adds only my personal fork of [Dux Shell](https://github.com/justinschwerdtfeger/dux-shell) (pinned in [versions.env](versions.env)) and the personal host RPMs I want baked into the OS image:
 
-## Switch to a published image
+- `chezmoi`, `starship`
+- `helium-bin`, `google-chrome-stable` (with `/opt` made a real directory so their payloads persist across updates)
+- `vicinae`, `keyd`, `globalprotect-openconnect`
 
-```bash
-# GNOME
-sudo bootc switch --transport registry ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:latest
+User configs and fast-changing `/etc` tweaks live separately in my [dotfiles](https://github.com/justinschwerdtfeger/dotfiles) (`chezmoi`).
 
-# KDE
-sudo bootc switch --transport registry ghcr.io/justinschwerdtfeger/justin-bazzite-dx-kde:latest
-```
+## Variants & Channels
 
-Reboot, then verify with `sudo bootc status`. Use the variant matching your installed desktop rather than rebasing between GNOME and KDE.
+All images publish under `ghcr.io/justinschwerdtfeger`:
 
-## Niri & Dux Shell
+| Variant | Base (`bazzite-dx-niri`) | Published image |
+| --- | --- | --- |
+| `gnome` | `bazzite-dx-niri-gnome:<channel>` | `justin-bazzite-dx-gnome:<channel>` (+ `justin-bazzite-dx:<channel>` alias) |
+| `gnome-nvidia` | `bazzite-dx-niri-gnome-nvidia:<channel>` | `justin-bazzite-dx-gnome-nvidia:<channel>` |
+| `kde` | `bazzite-dx-niri-kde:<channel>` | `justin-bazzite-dx-kde:<channel>` |
+| `kde-nvidia` | `bazzite-dx-niri-kde-nvidia:<channel>` | `justin-bazzite-dx-kde-nvidia:<channel>` |
 
-Select **Niri** at login (native GNOME/KDE sessions remain available). First login seeds `~/.config/niri` with Dux Shell defaults without overwriting existing configs or `NIRI_CONFIG` overrides.
+Two channels mirror `bazzite-dx-niri`:
 
-Key defaults:
-- **Super+Space** / **Super+D**: Launcher
-- **Super+Return** / **Super+T**: Foot terminal
-- **Super+E**: Nautilus (GNOME) or Dolphin (KDE)
-- **Super+Ctrl+Comma**: Shell settings
-- **Super+Ctrl+V**: Clipboard manager
-- **Super+Alt+L**: Lock screen
+- **`stable`** (plus `:latest` alias) — built from `main` on top of `bazzite-dx-niri-<variant>:stable`. Existing machines tracking `justin-bazzite-dx:latest` stay on `stable` automatically with normal `sudo bootc upgrade`.
+- **`testing`** — built from `testing` (or `main` when `testing` has no unmerged commits) on top of `bazzite-dx-niri-<variant>:testing`.
 
-Niri uses **oo7** for secrets (with `oo7-portal` on both desktops) and **qt5ct** / **qt6ct-kde** (`QT_QPA_PLATFORMTHEME=qt5ct`, `QT_QPA_PLATFORMTHEME_QT6=qt6ct`) via systemd user service drop-ins for `niri.service` and `dms.service`. Enable **Apply Qt Themes** in DMS **Theme & Colors** settings to generate colors; diagnose with `dms doctor`.
+## Setting up a new machine
 
-## Packages, Flatpaks & Bitwarden Polkit
-
-Shared packages live in [build_files/build.sh](build_files/build.sh); desktop-specific additions/removals live in [build_files/packages/gnome.sh](build_files/packages/gnome.sh) and [build_files/packages/kde.sh](build_files/packages/kde.sh).
-
-- **First-boot Flatpaks (new ISO/QCOW2 installs only):** Installer/disk configs create `/etc/justin-flatpak-setup-pending`, triggering `justin-flatpak-setup.service` (~2 minutes after boot, retrying every 5 minutes until online) to install Bazzite's matching GNOME or KDE Flatpak defaults from Flathub. Once complete, the marker is removed. Check logs with `journalctl -u justin-flatpak-setup.service`.
-- **Bitwarden biometrics:** Both images ship `/usr/share/polkit-1/actions/com.bitwarden.Bitwarden.policy` so **Unlock with system authentication** works with the Flathub Bitwarden Flatpak (`com.bitwarden.desktop`).
-
-## Local builds & disk images
-
-Requires `just` and Podman (`build-iso` / `build-qcow2` also require rootful Podman via `sudo`).
+1. Install the matching variant from a [bazzite-dx-niri](https://github.com/justinschwerdtfeger/bazzite-dx-niri) ISO.
+2. Switch to your matching variant (`gnome`, `gnome-nvidia`, `kde`, or `kde-nvidia`) and channel (`stable` or `testing`), then reboot. This brings in `justin-bazzite-dx.pub` and the scoped signing policy alongside `bazzite-dx-niri`:
 
 ```bash
-# Container images
-just build                      # GNOME (localhost/justin-bazzite-dx-gnome:latest)
-DESKTOP=kde just build          # KDE   (localhost/justin-bazzite-dx-kde:latest)
-
-# Installer ISO / QCOW2 (writes to output/<desktop>/...)
-just build-iso
-DESKTOP=kde just build-iso
-just rebuild-qcow2
-
-# Checks
-just check
-just lint
+sudo bootc switch ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:stable
 ```
 
-ISO update targets are fixed in [disk_config/iso-gnome.toml](disk_config/iso-gnome.toml) and [disk_config/iso-kde.toml](disk_config/iso-kde.toml) to follow the published `:latest` registry images.
+3. After rebooting, enable signature enforcement for future updates and reboot once more:
 
-## CI
+```bash
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:stable
+```
 
-- [build.yml](.github/workflows/build.yml) runs `shellcheck`, builds GNOME and KDE images daily (and on pushes/PRs to `main`), caches layers in GHCR, pushes the GNOME compatibility alias, and signs digests with Cosign.
-- [build-disk.yml](.github/workflows/build-disk.yml) builds `anaconda-iso` (default) or `qcow2` artifacts with verified SHA-256 checksums on manual dispatch or `disk_config/**` PRs.
+*(Note: the inherited `ujust bazzite-dx-niri-switch-channel` recipe switches back to `bazzite-dx-niri`; use Bazzite's updater or `bootc` directly to stay on `justin-bazzite-dx`.)*
+
+## Local checks & CI
+
+```bash
+just check                    # lint scripts, keys, and config files
+just build                    # build + smoke-test gnome on stable
+just build kde-nvidia testing # build another variant/channel
+```
+
+[.github/workflows/build.yml](.github/workflows/build.yml) runs daily at `11:05 UTC` (an hour after `bazzite-dx-niri`). It builds and smoke-tests all four variants, signs each digest with Cosign v3 + legacy `.sig` attachments, verifies both signatures, and promotes `:stable` (plus `:latest` alias) and `:testing`.
+
+## License
+
+Licensed under [Apache-2.0](LICENSE). Upstream packages keep their own licenses.
