@@ -1,109 +1,67 @@
-#!/bin/bash
+#!/usr/bin/bash
+set -euo pipefail
+cd /ctx
+# shellcheck source=versions.env
+source ./versions.env
+[[ $(uname -m) == x86_64 && $DUX_SHELL_RELEASE =~ ^[A-Za-z0-9._-]+$ ]]
+[[ $DUX_SHELL_SHA256 =~ ^[0-9a-f]{64}$ ]]
 
-set -ouex pipefail
-
-if [[ "$(uname -m)" != x86_64 ]]; then
-  echo "The Dux Shell prebuilt release only supports Linux x86_64." >&2
-  exit 1
-fi
-
-case "${DESKTOP:-gnome}" in
-  gnome|kde) ;;
-  *) echo "Unsupported desktop: $DESKTOP (expected gnome or kde)" >&2; exit 1 ;;
-esac
-
-script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-# shellcheck source=build_files/packages/gnome.sh
-source "$script_dir/packages/${DESKTOP:-gnome}.sh"
-
-copr_install() {
-  local repo="$1"
-  shift
-  dnf5 -y copr enable "$repo"
-  dnf5 -y install "$@"
-  dnf5 -y copr disable "$repo"
-}
-
-# Keep Terra disabled so all installs resolve from Fedora and explicit Coprs.
 dnf5 -y config-manager setopt terra.enabled=0 terra-extras.enabled=0 terra-mesa.enabled=0
+dnf5 -y --refresh install chezmoi
 
-# Dux Shell uses the prebuilt custom release; install its runtime dependencies.
-copr_install duxlabs/dux-repo \
-  cava \
-  dankcalendar \
-  dgop \
-  danksearch \
-  matugen \
-  qt6ct-kde \
-  quickshell
+dnf5 -y copr enable atim/starship
+dnf5 -y install starship
+dnf5 -y copr disable atim/starship
 
-# Shared Fedora packages, CLI tools, and Niri desktop utilities.
-dnf5 -y --refresh install \
-  firefox \
-  iotop \
-  bat \
-  ripgrep \
-  fd-find \
-  neovim \
-  tree-sitter-cli \
-  chezmoi \
-  accountsservice \
-  brightnessctl \
-  foot \
-  qt5ct \
-  qt6-qtmultimedia \
-  wl-clipboard \
-  wl-mirror \
-  wlsunset \
-  xdg-desktop-portal-gtk \
-  xdg-desktop-portal-gnome
+dnf5 -y copr enable imput/helium
+dnf5 -y install helium-bin
+dnf5 -y copr disable imput/helium
 
-if (( ${#DESKTOP_PACKAGES[@]} )); then
-  dnf5 -y install "${DESKTOP_PACKAGES[@]}"
-fi
+dnf5 -y copr enable quadratech188/vicinae
+dnf5 -y install vicinae
+dnf5 -y copr disable quadratech188/vicinae
 
-dnf5 -y group install "c-development"
+dnf5 -y copr enable alternateved/keyd
+dnf5 -y install keyd
+dnf5 -y copr disable alternateved/keyd
 
-# Third-party Copr packages (each Copr is enabled only for its own packages).
-copr_install atim/starship starship
-copr_install imput/helium helium-bin
-copr_install quadratech188/vicinae vicinae
-copr_install yalter/niri niri xwayland-satellite
-copr_install alternateved/keyd keyd
-copr_install yuezk/globalprotect-openconnect globalprotect-openconnect
+dnf5 -y copr enable yuezk/globalprotect-openconnect
+dnf5 -y install globalprotect-openconnect
+dnf5 -y copr disable yuezk/globalprotect-openconnect
 
-# Install Google Chrome from its official repository.
-dnf5 config-manager addrepo --id="google-chrome" \
+dnf5 config-manager addrepo --id=google-chrome \
   --set=name="Google Chrome" \
-  --set=baseurl="https://dl.google.com/linux/chrome/rpm/stable/x86_64" \
-  --set=gpgkey="https://dl.google.com/linux/linux_signing_key.pub" \
+  --set=baseurl=https://dl.google.com/linux/chrome/rpm/stable/x86_64 \
+  --set=gpgkey=https://dl.google.com/linux/linux_signing_key.pub \
   --set=gpgcheck=1
 dnf5 -y install google-chrome-stable
 dnf5 config-manager setopt google-chrome.enabled=0
 
-# Do not autostart Steam on login.
-rm -f /etc/xdg/autostart/steam.desktop
+# Replace upstream Dux Shell RPMs with the pinned custom build while keeping shared deps.
+dnf5 -y remove --noautoremove dms dms-cli
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+archive="dms-$DUX_SHELL_RELEASE-linux-amd64.tar.gz"
+curl -fsSL --retry 3 \
+  "https://github.com/$DUX_SHELL_REPO/releases/download/$DUX_SHELL_RELEASE/$archive" \
+  -o "$stage/$archive"
+printf '%s  %s\n' "$DUX_SHELL_SHA256" "$stage/$archive" | sha256sum --check --strict
+tar -xzf "$stage/$archive" --directory / --no-same-owner
+jq -n --arg repo "$DUX_SHELL_REPO" --arg release "$DUX_SHELL_RELEASE" \
+  --arg archive "$archive" --arg sha256 "$DUX_SHELL_SHA256" \
+  '{repository: $repo, release: $release, archive: $archive, sha256: $sha256, platform: "linux-amd64"}' \
+  > "$stage/metadata.json"
+install -Dm644 "$stage/metadata.json" /usr/share/dux-shell/metadata.json
 
-if (( ${#DESKTOP_REMOVE_PACKAGES[@]} )); then
-  dnf5 -y remove "${DESKTOP_REMOVE_PACKAGES[@]}"
-fi
+jq -e --arg registry "$REGISTRY" --arg prefix "$IMAGE_PREFIX" \
+  -f build_files/policy.jq /etc/containers/policy.json > /tmp/policy.json
+install -m644 /tmp/policy.json /etc/containers/policy.json
 
-# Enforce Cosign signature verification for ghcr.io/justinschwerdtfeger images.
-jq '.transports.docker["ghcr.io/justinschwerdtfeger"] = [{
-  "type": "sigstoreSigned",
-  "keyPath": "/etc/pki/containers/justin-bazzite-dx.pub",
-  "signedIdentity": { "type": "matchRepository" }
-}]' /etc/containers/policy.json > /tmp/policy.json
-install -Dm644 /tmp/policy.json /etc/containers/policy.json
-rm -f /tmp/policy.json
-
-# Fedora 45 moved vendor repos here, but Bootc Image Builder's DNF4 solver
-# only reads /etc/yum.repos.d from the source image. Preserve local overrides.
-mkdir -p /etc/yum.repos.d
-for repo in /usr/share/dnf5/repos.d/*.repo; do
-  [[ -f "$repo" ]] || continue
-  target="/etc/yum.repos.d/${repo##*/}"
-  if [[ ! -e "$target" && ! -L "$target" ]]; then
-    cp "$repo" "$target"
-  fi
-done
+# Keep the base's credits and variant information in the updater.
+about=/etc/bazzite-updater/KAboutData_OS.json
+jq -e --arg owner "Justin's" '
+  .displayName = ($owner + " " + .displayName) |
+  .homepage = "https://github.com/justinschwerdtfeger/justin-bazzite-dx" |
+  .bugAddress = (.homepage + "/issues")
+' "$about" > /tmp/about.json
+install -m644 /tmp/about.json "$about"
