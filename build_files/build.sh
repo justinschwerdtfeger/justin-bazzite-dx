@@ -65,7 +65,7 @@ fi
 dnf5 -y group install "c-development"
 
 # Third-party Copr packages (each Copr is enabled only for its own packages).
-copr_install daniel-g-carrasco/wayland-scroll-factor wayland-scroll-factor
+copr_install atim/starship starship
 copr_install imput/helium helium-bin
 copr_install quadratech188/vicinae vicinae
 copr_install yalter/niri niri xwayland-satellite
@@ -87,6 +87,15 @@ rm -f /etc/xdg/autostart/steam.desktop
 if (( ${#DESKTOP_REMOVE_PACKAGES[@]} )); then
   dnf5 -y remove "${DESKTOP_REMOVE_PACKAGES[@]}"
 fi
+
+# Enforce Cosign signature verification for ghcr.io/justinschwerdtfeger images.
+jq '.transports.docker["ghcr.io/justinschwerdtfeger"] = [{
+  "type": "sigstoreSigned",
+  "keyPath": "/etc/pki/containers/justin-bazzite-dx.pub",
+  "signedIdentity": { "type": "matchRepository" }
+}]' /etc/containers/policy.json > /tmp/policy.json
+install -Dm644 /tmp/policy.json /etc/containers/policy.json
+rm -f /tmp/policy.json
 
 # Fedora 45 moved vendor repos here, but Bootc Image Builder's DNF4 solver
 # only reads /etc/yum.repos.d from the source image. Preserve local overrides.
