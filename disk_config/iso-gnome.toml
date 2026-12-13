@@ -2,7 +2,7 @@
 contents = """
 %post --erroronfail
 set -e
-bootc switch --mutate-in-place --transport registry ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:latest
+bootc switch --mutate-in-place --enforce-container-sigpolicy --transport registry ghcr.io/justinschwerdtfeger/justin-bazzite-dx-gnome:latest
 # Enroll only new ISO installations in the one-time Flatpak setup.
 touch /etc/justin-flatpak-setup-pending
 %end
