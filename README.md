@@ -29,9 +29,7 @@ Key defaults:
 - **Super+Ctrl+V**: Clipboard manager
 - **Super+Alt+L**: Lock screen
 
-Niri uses **oo7** for secrets (with `oo7-portal` on both desktops) and **qtengine** (`QT_QPA_PLATFORMTHEME=qtengine`) via systemd user service drop-ins for `niri.service` and `dms.service`. Enable **Apply Qt Themes** in DMS **Theme & Colors** settings to generate colors; diagnose with `dms doctor`.
-
-Because no official Fedora 45 RPM for `qtengine` is published yet, [Containerfile](Containerfile) builds the pinned release in a separate Fedora 45 stage from [build_files/qtengine/qtengine.spec](build_files/qtengine/qtengine.spec).
+Niri uses **oo7** for secrets (with `oo7-portal` on both desktops) and **qt5ct** / **qt6ct-kde** (`QT_QPA_PLATFORMTHEME=qt5ct`, `QT_QPA_PLATFORMTHEME_QT6=qt6ct`) via systemd user service drop-ins for `niri.service` and `dms.service`. Enable **Apply Qt Themes** in DMS **Theme & Colors** settings to generate colors; diagnose with `dms doctor`.
 
 ## Packages, Flatpaks & Bitwarden Polkit
 

@@ -34,6 +34,7 @@ copr_install duxlabs/dux-repo \
   dgop \
   danksearch \
   matugen \
+  qt6ct-kde \
   quickshell
 
 # Shared Fedora packages, CLI tools, and Niri desktop utilities.
@@ -50,7 +51,6 @@ dnf5 -y --refresh install \
   brightnessctl \
   foot \
   qt5ct \
-  qt6ct \
   qt6-qtmultimedia \
   wl-clipboard \
   wl-mirror \
@@ -63,9 +63,6 @@ if (( ${#DESKTOP_PACKAGES[@]} )); then
 fi
 
 dnf5 -y group install "c-development"
-
-# Install Qt5/Qt6 theme plugins rebuilt against Fedora 45's Qt ABI.
-dnf5 -y install "$script_dir"/qtengine-rpms/qtengine-*.rpm
 
 # Third-party Copr packages (each Copr is enabled only for its own packages).
 copr_install daniel-g-carrasco/wayland-scroll-factor wayland-scroll-factor
