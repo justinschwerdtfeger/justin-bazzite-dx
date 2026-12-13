@@ -205,10 +205,12 @@ jobs:
       - name: Sign container image
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          cosign sign -y --key env://COSIGN_PRIVATE_KEY "$IMAGE_FULL@$IMAGE_DIGEST"
-          if [[ -n "$IMAGE_ALIAS" ]]; then
-            cosign sign -y --key env://COSIGN_PRIVATE_KEY "$IMAGE_REGISTRY/$IMAGE_ALIAS@$IMAGE_DIGEST"
-          fi
+          # Publish both Cosign v3 bundles and legacy .sig attachments (required by
+          # containers/image / bootc / rpm-ostree with use-sigstore-attachments: true).
+          for target in "$IMAGE_FULL@$IMAGE_DIGEST" ${IMAGE_ALIAS:+"$IMAGE_REGISTRY/$IMAGE_ALIAS@$IMAGE_DIGEST"}; do
+            cosign sign -y --key env://COSIGN_PRIVATE_KEY "$target"
+            cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "$target"
+          done
         env:
           IMAGE_FULL: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}
           IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
