@@ -3,12 +3,14 @@
 set -euo pipefail
 bootc container lint
 [[ -d /opt && ! -L /opt ]]
+rpm -q dux-gop dux-calendar dux-search dux-files dux-edit dux-icons dux-greeter libheif-tools
+doubletake --version
 rpm -q chezmoi starship helium-bin vicinae keyd globalprotect-openconnect google-chrome-stable
 if rpm -q dms >/dev/null 2>&1 || rpm -q dms-cli >/dev/null 2>&1; then
   echo "Upstream dms RPM is still installed" >&2
   exit 1
 fi
-for binary in dms chezmoi starship helium vicinae keyd gpclient google-chrome-stable; do
+for binary in dfiles dedit dux-icons dms-greeter heif-dec dms chezmoi starship helium vicinae keyd gpclient google-chrome-stable; do
   command -v "$binary" >/dev/null
 done
 test -s /usr/share/dux-shell/metadata.json

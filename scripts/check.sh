@@ -13,6 +13,7 @@ fi
 
 cmp cosign.pub "system_files/etc/pki/containers/$IMAGE_PREFIX.pub"
 openssl pkey -pubin -in cosign.pub -noout -pubcheck
+[[ $DOUBLETAKE_RELEASE =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $DOUBLETAKE_SHA256 =~ ^[0-9a-f]{64}$ ]]
 [[ $DUX_SHELL_RELEASE =~ ^[A-Za-z0-9._-]+$ && $DUX_SHELL_SHA256 =~ ^[0-9a-f]{64}$ ]]
 grep -Fxq "ARG BASE_REGISTRY=$REGISTRY" Containerfile
 grep -Fxq "ARG BASE_IMAGE_PREFIX=$BASE_IMAGE_PREFIX" Containerfile

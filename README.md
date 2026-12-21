@@ -8,6 +8,10 @@ Everything shared (Niri, upstream Dux Shell, portals, dev tools, `c-development`
 - `helium-bin`, `google-chrome-stable` (with `/opt` made a real directory so their payloads persist across updates)
 - `vicinae`, `keyd`, `globalprotect-openconnect`
 
+This testing branch adds Dux Files (`dfiles`), Edit (`dedit`), Icons (`dux-icons`) and Greeter (`dms-greeter`). The existing display manager stays enabled. GOP, Calendar and Search come from the base image.
+
+Dux Cast uses Fedora's `libheif-tools` and [Doubletake](https://github.com/omarroth/doubletake), pinned by version and SHA-256 in `versions.env`.
+
 User configs and fast-changing `/etc` tweaks live separately in my [dotfiles](https://github.com/justinschwerdtfeger/dotfiles) (`chezmoi`).
 
 ## Variants & Channels
