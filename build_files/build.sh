@@ -58,7 +58,7 @@ jq -e --arg registry "$REGISTRY" --arg prefix "$IMAGE_PREFIX" \
 install -m644 /tmp/policy.json /etc/containers/policy.json
 
 # Keep the base's credits and variant information in the updater.
-about=/etc/bazzite-updater/KAboutData_OS.json
+about=/usr/share/bazzite-updater/KAboutData_OS.json
 jq -e --arg owner "Justin's" '
   .displayName = ($owner + " " + .displayName) |
   .homepage = "https://github.com/justinschwerdtfeger/justin-bazzite-dx" |
